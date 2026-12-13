@@ -78,7 +78,7 @@ async function getHistory(userId, chatId) {
 
 async function askAI(messages) {
   const url =
-    `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/run/${encodeURIComponent(MODEL)}`;
+    `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/run/${MODEL}`;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60000);
