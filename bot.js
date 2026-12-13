@@ -301,7 +301,7 @@ app.listen(PORT, async () => {
         {command: "health", description: "Проверка доступности"},
         {command: "id", description: "Показать Telegram ID"},
         {command: "status", description: "Диагностика"}
-      ], {type: "chat", chat_id: Number(ADMIN_ID)});
+      ], {scope: {type: "chat", chat_id: Number(ADMIN_ID)}});
     }
     const url = `${PUBLIC_URL.replace(/\/+$/, "")}/telegram/webhook`;
     await bot.api.setWebhook(url, {
