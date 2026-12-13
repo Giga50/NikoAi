@@ -30,6 +30,8 @@ const {
   TELEGRAM_WEBHOOK_SECRET
 } = process.env;
 
+const ADMIN_ID = process.env.ADMIN_ID || "";
+
 if (TELEGRAM_WEBHOOK_SECRET.length !== 64) {
   console.error("TELEGRAM_WEBHOOK_SECRET must be a 64-character string.");
   process.exit(1);
@@ -41,6 +43,7 @@ const MODEL = process.env.CLOUDFLARE_AI_MODEL ||
 const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 const bot = new Bot(BOT_TOKEN);
 const app = express();
+const startedAt = Date.now();
 
 app.use(express.json({ limit: "1mb" }));
 
@@ -51,6 +54,19 @@ function safeEqual(a, b) {
   const x = Buffer.from(String(a));
   const y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+function isAdmin(ctx) {
+  return Boolean(ADMIN_ID) && String(ctx.from?.id) === ADMIN_ID;
+}
+
+function formatUptime(seconds) {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = Math.floor(seconds % 60);
+  return [days ? `${days}д` : "", hours ? `${hours}ч` : "",
+    minutes ? `${minutes}м` : "", `${secs}с`].filter(Boolean).join(" ");
 }
 
 async function saveMessage(userId, chatId, role, content) {
@@ -117,12 +133,86 @@ async function askAI(messages) {
 }
 
 bot.command("start", ctx =>
-  ctx.reply("Привет! Я Niko AI. Напиши мне сообщение.")
+  ctx.reply("Привет! Я Niko AI. Напиши мне сообщение.\nКоманды: /help")
 );
 
 bot.command("help", ctx =>
-  ctx.reply("/start запуск\n/help помощь\n/reset очистить историю")
+  ctx.reply(
+    "Команды Niko AI:\n" +
+    "/start запуск бота\n" +
+    "/help список команд\n" +
+    "/ping проверка отклика\n" +
+    "/health проверка доступности\n" +
+    "/id показать твой Telegram ID\n" +
+    "/reset очистить историю этого чата\n\n" +
+    "Команда владельца:\n/status полная проверка Supabase и Cloudflare AI"
+  )
 );
+
+bot.command("ping", async ctx => {
+  const start = Date.now();
+  const message = await ctx.reply("Проверяю...");
+  const elapsed = Date.now() - start;
+  await ctx.api.editMessageText(
+    ctx.chat.id,
+    message.message_id,
+    `Pong! Бот отвечает.\nTelegram API: ${elapsed} мс\nАптайм: ${formatUptime(process.uptime())}`
+  );
+});
+
+bot.command("health", ctx =>
+  ctx.reply(
+    `Сервис работает.\nАптайм: ${formatUptime(process.uptime())}\nВремя сервера: ${new Date().toISOString()}`
+  )
+);
+
+bot.command("id", ctx =>
+  ctx.reply(`Твой Telegram ID: ${ctx.from.id}\nID чата: ${ctx.chat.id}`)
+);
+
+bot.command("status", async ctx => {
+  if (!isAdmin(ctx)) {
+    return ctx.reply(
+      ADMIN_ID
+        ? "Нет доступа. Эта команда доступна владельцу."
+        : "Диагностика отключена. Добавь ADMIN_ID в Environment на Render."
+    );
+  }
+
+  const statusMessage = await ctx.reply("Проверяю Supabase и Cloudflare AI...");
+  const checks = [];
+
+  const dbStart = Date.now();
+  try {
+    const { error } = await db
+      .from("niko_messages")
+      .select("id")
+      .limit(1);
+    if (error) throw error;
+    checks.push(`Supabase: OK (${Date.now() - dbStart} мс)`);
+  } catch (error) {
+    console.error("Status Supabase error:", error);
+    checks.push("Supabase: ОШИБКА");
+  }
+
+  const aiStart = Date.now();
+  try {
+    await askAI([{ role: "user", content: "Ответь одним словом: OK" }]);
+    checks.push(`Cloudflare AI: OK (${Date.now() - aiStart} мс)`);
+  } catch (error) {
+    console.error("Status Cloudflare error:", error);
+    checks.push("Cloudflare AI: ОШИБКА, смотри Render Logs");
+  }
+
+  const report =
+    "Диагностика Niko AI\n\n" +
+    checks.join("\n") +
+    `\nСервер: работает\nАптайм: ${formatUptime(process.uptime())}` +
+    `\nМодель: ${MODEL}` +
+    `\nВремя: ${new Date().toISOString()}`;
+
+  await ctx.api.editMessageText(ctx.chat.id, statusMessage.message_id, report);
+});
 
 bot.command("reset", async ctx => {
   try {
@@ -159,7 +249,7 @@ bot.on("message:text", async ctx => {
 
     await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
 
-    for (const chunk of answer.match(/[\s\S]{1,4000}/g) || []) {
+    for (const chunk of answer.match(/[\\s\\S]{1,4000}/g) || []) {
       await ctx.reply(chunk);
     }
   } catch (error) {
@@ -170,7 +260,9 @@ bot.on("message:text", async ctx => {
 });
 
 app.get("/", (_req, res) => res.send("Niko AI is running"));
-app.get("/health", (_req, res) => res.json({ ok: true }));
+app.get("/health", (_req, res) =>
+  res.json({ ok: true, uptime: Math.floor(process.uptime()) })
+);
 
 const webhookHandler = webhookCallback(bot, "express");
 
@@ -186,7 +278,7 @@ const PORT = Number(process.env.PORT || 3000);
 
 app.listen(PORT, async () => {
   try {
-    const url = `${PUBLIC_URL.replace(/\/+$/, "")}/telegram/webhook`;
+    const url = `${PUBLIC_URL.replace(/\\/+$/, "")}/telegram/webhook`;
     await bot.api.setWebhook(url, {
       secret_token: TELEGRAM_WEBHOOK_SECRET,
       allowed_updates: ["message"]
