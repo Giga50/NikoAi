@@ -1,6 +1,6 @@
 import express from "express";
-import { Bot, webhookCallback } from "grammy";
-import { createClient } from "@supabase/supabase-js";
+import {Bot, webhookCallback} from "grammy";
+import {createClient} from "@supabase/supabase-js";
 import crypto from "node:crypto";
 
 const required = [
@@ -45,7 +45,7 @@ const bot = new Bot(BOT_TOKEN);
 const app = express();
 const startedAt = Date.now();
 
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({limit: "1mb"}));
 
 const SYSTEM_PROMPT =
   "Ты Niko AI, русскоязычный ИИ-ассистент. Отвечай ясно и по делу.";
@@ -70,7 +70,7 @@ function formatUptime(seconds) {
 }
 
 async function saveMessage(userId, chatId, role, content) {
-  const { error } = await db.from("niko_messages").insert({
+  const {error} = await db.from("niko_messages").insert({
     telegram_user_id: String(userId),
     telegram_chat_id: String(chatId),
     role,
@@ -80,12 +80,12 @@ async function saveMessage(userId, chatId, role, content) {
 }
 
 async function getHistory(userId, chatId) {
-  const { data, error } = await db
+  const {data, error} = await db
     .from("niko_messages")
     .select("role,content")
     .eq("telegram_user_id", String(userId))
     .eq("telegram_chat_id", String(chatId))
-    .order("created_at", { ascending: false })
+    .order("created_at", {ascending: false})
     .limit(16);
 
   if (error) throw error;
@@ -108,7 +108,7 @@ async function askAI(messages) {
       },
       body: JSON.stringify({
         messages: [
-          { role: "system", content: SYSTEM_PROMPT },
+          {role: "system", content: SYSTEM_PROMPT},
           ...messages
         ],
         max_tokens: 900
@@ -184,7 +184,7 @@ bot.command("status", async ctx => {
 
   const dbStart = Date.now();
   try {
-    const { error } = await db
+    const {error} = await db
       .from("niko_messages")
       .select("id")
       .limit(1);
@@ -197,7 +197,7 @@ bot.command("status", async ctx => {
 
   const aiStart = Date.now();
   try {
-    await askAI([{ role: "user", content: "Ответь одним словом: OK" }]);
+    await askAI([{role: "user", content: "Ответь одним словом: OK"}]);
     checks.push(`Cloudflare AI: OK (${Date.now() - aiStart} мс)`);
   } catch (error) {
     console.error("Status Cloudflare error:", error);
@@ -216,7 +216,7 @@ bot.command("status", async ctx => {
 
 bot.command("reset", async ctx => {
   try {
-    const { error } = await db
+    const {error} = await db
       .from("niko_messages")
       .delete()
       .eq("telegram_user_id", String(ctx.from.id))
@@ -249,7 +249,7 @@ bot.on("message:text", async ctx => {
 
     await ctx.api.deleteMessage(ctx.chat.id, status.message_id).catch(() => {});
 
-    for (const chunk of answer.match(/[\\s\\S]{1,4000}/g) || []) {
+    for (const chunk of answer.match(/[\s\S]{1,4000}/g) || []) {
       await ctx.reply(chunk);
     }
   } catch (error) {
@@ -261,7 +261,7 @@ bot.on("message:text", async ctx => {
 
 app.get("/", (_req, res) => res.send("Niko AI is running"));
 app.get("/health", (_req, res) =>
-  res.json({ ok: true, uptime: Math.floor(process.uptime()) })
+  res.json({ok: true, uptime: Math.floor(process.uptime())})
 );
 
 const webhookHandler = webhookCallback(bot, "express");
@@ -278,7 +278,7 @@ const PORT = Number(process.env.PORT || 3000);
 
 app.listen(PORT, async () => {
   try {
-    const url = `${PUBLIC_URL.replace(/\\/+$/, "")}/telegram/webhook`;
+    const url = `${PUBLIC_URL.replace(/\/+$/, "")}/telegram/webhook`;
     await bot.api.setWebhook(url, {
       secret_token: TELEGRAM_WEBHOOK_SECRET,
       allowed_updates: ["message"]
