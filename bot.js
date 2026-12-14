@@ -39,11 +39,11 @@ const ADMIN_ID = process.env.ADMIN_ID || "";
 
 const SYSTEM_PROMPT =
   process.env.SYSTEM_PROMPT ||
-  `Ты QWIN, искусственный интеллект Telegram-бота Niko AI.
+  `Ты QWIN, ИИ-помощник Niko AI.
+Общайся естественно, как обычный собеседник.
 Отвечай на русском языке, если пользователь пишет по-русски.
-Общайся просто, понятно и по делу.
-Помогай с программированием, Python, JavaScript,
-разработкой приложений, GitHub и другими задачами.
+Пиши просто, коротко и по делу.
+Помогай с Python, JavaScript, GitHub и разработкой.
 Если просят написать программу, предоставляй полный код.
 Не выдумывай результаты выполнения кода.
 Не утверждай, что выполнил действия, которые не выполнял.`;
@@ -63,9 +63,7 @@ function safeEqual(a, b) {
   const first = Buffer.from(String(a));
   const second = Buffer.from(String(b));
 
-  if (first.length !== second.length) {
-    return false;
-  }
+  if (first.length !== second.length) return false;
 
   return crypto.timingSafeEqual(first, second);
 }
@@ -76,6 +74,24 @@ function isAdmin(ctx) {
     ctx.from &&
     String(ctx.from.id) === String(ADMIN_ID)
   );
+}
+
+function getUserName(ctx) {
+  if (ctx.from.username) {
+    return `@${ctx.from.username}`;
+  }
+
+  return ctx.from.first_name || "друг";
+}
+
+function removeNikoPrefix(text) {
+  return text
+    .replace(/^(?:нико|ник|niko)\b\s*[:,]?\s*/iu, "")
+    .trim();
+}
+
+function isNikoMention(text) {
+  return /^(?:нико|ник|niko)\b/iu.test(text.trim());
 }
 
 async function saveMessage(ctx, role, content) {
@@ -104,7 +120,7 @@ async function getHistory(ctx) {
     .limit(16);
 
   if (error) {
-    console.error("Supabase history error:", error);
+    console.error("History error:", error);
     throw error;
   }
 
@@ -120,15 +136,9 @@ async function askAI(ctx, userText) {
   const history = await getHistory(ctx);
 
   const messages = [
-    {
-      role: "system",
-      content: SYSTEM_PROMPT
-    },
+    { role: "system", content: SYSTEM_PROMPT },
     ...history,
-    {
-      role: "user",
-      content: userText
-    }
+    { role: "user", content: userText }
   ];
 
   const controller = new AbortController();
@@ -143,7 +153,7 @@ async function askAI(ctx, userText) {
       {
         method: "POST",
         headers: {
-          "Authorization": `Bearer ${CLOUDFLARE_API_TOKEN}`,
+          Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`,
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
@@ -185,39 +195,32 @@ async function sendLongMessage(ctx, text) {
   }
 }
 
-// Основные команды
+// Команды
 
 bot.command("start", async ctx => {
   await ctx.reply(
     "Привет! Я Niko AI.\n\n" +
     "Моя модель называется QWIN.\n\n" +
-    "Напиши мне сообщение или обратись по имени:\n" +
+    "Можешь написать:\n" +
+    "Нико привет\n" +
     "Нико, сделай калькулятор на Python\n\n" +
     "Команды:\n" +
-    "/help\n" +
-    "/models\n" +
-    "/reset"
+    "/help\n/models\n/reset"
   );
 });
 
 bot.command("help", async ctx => {
   await ctx.reply(
-    "Niko AI, твой ИИ-помощник.\n\n" +
-    "Я умею:\n" +
-    "• Отвечать на вопросы\n" +
-    "• Помогать с Python\n" +
-    "• Писать JavaScript\n" +
-    "• Помогать с GitHub\n" +
-    "• Объяснять программирование\n\n" +
-    "Можешь обращаться ко мне по имени Нико."
+    "Я Niko AI.\n\n" +
+    "Помогаю с программированием, Python, JavaScript и GitHub.\n\n" +
+    "Обращайся ко мне по имени: Нико."
   );
 });
 
 bot.command("models", async ctx => {
   await ctx.reply(
     "Активная модель: QWIN\n" +
-    "Провайдер: Cloudflare Workers AI\n" +
-    "Команда показывает используемую модель."
+    "Провайдер: Cloudflare Workers AI"
   );
 });
 
@@ -233,14 +236,13 @@ bot.command("reset", async ctx => {
     return ctx.reply("Не удалось очистить историю.");
   }
 
-  await ctx.reply("История этого чата очищена.");
+  await ctx.reply("История очищена.");
 });
 
-// Сервисные команды администратора
+// Администраторские команды
 
 bot.command("ping", async ctx => {
   if (!isAdmin(ctx)) return;
-
   await ctx.reply("Pong! Niko AI работает.");
 });
 
@@ -254,7 +256,6 @@ bot.command("id", async ctx => {
 
 bot.command("health", async ctx => {
   if (!isAdmin(ctx)) return;
-
   await ctx.reply("Niko AI: ONLINE");
 });
 
@@ -272,7 +273,7 @@ bot.command("status", async ctx => {
 
     if (!error) database = "OK";
   } catch (error) {
-    console.error("Database status error:", error);
+    console.error(error);
   }
 
   try {
@@ -288,7 +289,7 @@ bot.command("status", async ctx => {
 
     if (response.ok) cloudflare = "OK";
   } catch (error) {
-    console.error("Cloudflare status error:", error);
+    console.error(error);
   }
 
   await ctx.reply(
@@ -301,7 +302,7 @@ bot.command("status", async ctx => {
   );
 });
 
-// Меню команд Telegram
+// Меню Telegram
 
 async function setupCommands() {
   const userCommands = [
@@ -313,7 +314,7 @@ async function setupCommands() {
 
   await bot.api.setMyCommands(userCommands);
 
-  if (ADMIN_ID) {
+  if (ADMIN_ID && /^\d+$/.test(ADMIN_ID)) {
     await bot.api.setMyCommands(
       [
         ...userCommands,
@@ -332,7 +333,7 @@ async function setupCommands() {
   }
 }
 
-// Обработка обычных сообщений
+// Обработка сообщений
 
 bot.on("message:text", async ctx => {
   const originalText = ctx.message.text.trim();
@@ -341,12 +342,23 @@ bot.on("message:text", async ctx => {
     return;
   }
 
-  const text = originalText
-    .replace(/^(?:ник(?:о)?|niko)\b[,.:!?;\s]*/iu, "")
-    .trim();
+  const mentioned = isNikoMention(originalText);
+  const text = mentioned
+    ? removeNikoPrefix(originalText)
+    : originalText;
 
-  if (!text) {
-    return ctx.reply("Я здесь. Что нужно сделать?");
+  if (mentioned && !text) {
+    return ctx.reply("Я здесь. Что нужно?");
+  }
+
+  // Быстрое приветствие
+  if (
+    mentioned &&
+    /^(привет|здравствуй|здравствуйте|хай|приветик)\b/iu.test(text)
+  ) {
+    return ctx.reply(
+      `Привет, ${getUserName(ctx)}! Как дела?`
+    );
   }
 
   try {
@@ -371,13 +383,13 @@ bot.on("message:text", async ctx => {
   }
 });
 
-// Обработка ошибок
+// Ошибки Telegram
 
 bot.catch(error => {
   console.error("Telegram bot error:", error);
 });
 
-// HTTP маршруты
+// HTTP
 
 app.get("/", (req, res) => {
   res.json({
@@ -409,7 +421,7 @@ app.post(
   webhookCallback(bot, "express")
 );
 
-// Запуск сервера
+// Запуск
 
 async function start() {
   await setupCommands();
@@ -442,4 +454,4 @@ process.on("uncaughtException", error => {
   console.error("Uncaught exception:", error);
   process.exit(1);
 });
-        
+  
