@@ -1,4 +1,3 @@
-
 import express from "express";
 import {Bot, webhookCallback} from "grammy";
 import {createClient} from "@supabase/supabase-js";
@@ -299,9 +298,10 @@ bot.command("reset", async ctx => {
 });
 
 bot.on("message:text", async ctx => {
-  const text = ctx.message.text.trim();
-
-  if (!text || text.startsWith("/")) return;
+  const originalText = ctx.message.text.trim();
+  if (!originalText || originalText.startsWith("/")) return;
+  const text = originalText.replace(/^(?:ник(?:о)?|niko)\b[,.:!?;\s]+/iu, "").trim();
+  if (!text) return ctx.reply("Я здесь. Что нужно сделать?");
 
   const userId = ctx.from.id;
   const chatId = ctx.chat.id;
@@ -408,4 +408,3 @@ app.listen(PORT, async () => {
 
 process.once("SIGINT", () => bot.stop());
 process.once("SIGTERM", () => bot.stop());
-      
