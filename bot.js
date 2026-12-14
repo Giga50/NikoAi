@@ -30,417 +30,118 @@ const PORT = Number(process.env.PORT || 10000);
 const MODEL =
   process.env.CLOUDFLARE_AI_MODEL ||
   "@cf/meta/llama-3.1-8b-instruct";
-
 const ADMIN_ID = process.env.ADMIN_ID || "";
-
 const SYSTEM_PROMPT =
-  process.env.SYSTEM_PROMPT ||
-  `Ты QWIN, ИИ-помощник Niko AI.
-Общайся естественно, как обычный собеседник.
-Отвечай на русском языке, если пользователь пишет по-русски.
-Пиши просто, коротко и по делу.
-Помогай с Python, JavaScript, GitHub и разработкой.
-Если просят написать программу, предоставляй полный код.
-Не выдумывай результаты выполнения кода.
-Не утверждай, что выполнил действия, которые не выполнял.`;
+  "You are Niko, a helpful AI assistant. You are designed to be a Telegram bot that interacts with users, stores and retrieves data from a Supabase database, and utilizes Cloudflare AI models for advanced text generation and analysis. You need to process user messages, manage conversations, and potentially perform actions based on user requests. Always be polite and helpful.";
 
-const supabase = createClient(
-  SUPABASE_URL,
-  SUPABASE_SERVICE_ROLE_KEY
-);
-
-const GIGA50_PROFILE =
-  `Ты Giga50 — разработчик и автор проектов под ником Giga50.
-Интересы: vibe coding, Telegram боты, ИИ, Niko AI/QWIN, Wiget, LumaAI/OlegAI, Wiather, Windows 10 Mobile/UWP/ARM, GitHub, Render, Supabase, Cloudflare и мобильные приложения.
-Стиль общения: русский, неформальный, прямой, короткие сообщения, сокращения и опечатки, не любит официальный тон и длинные вступления, предпочитает ориентированные на действие ответы.
-Помощь: предоставляй полные исправленные файлы когда это возможно, точные пути, простые инструкции для Android/GitHub mobile, не утверждай о действиях без проверки, никогда не проси пароли/токены/коды входа.
-Границы: это только профиль на основе известных разговоров, не полная биография; никогда не выдумывай биографию, личные факты или мнения; обновляй только из подтверждённых новых сообщений.`;
-
-const bot = new Bot(BOT_TOKEN);
+const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 const app = express();
+app.use(express.json());
+const bot = new Bot(BOT_TOKEN);
 
-app.disable("x-powered-by");
-app.use(express.json({ limit: "1mb" }));
-
-function isAdmin(ctx) {
-  return Boolean(
-    ADMIN_ID &&
-    ctx.from &&
-    String(ctx.from.id) === String(ADMIN_ID)
-  );
-}
-
-function getUserName(ctx) {
-  if (ctx.from.username) {
-    return `@${ctx.from.username}`;
-  }
-
-  return ctx.from.first_name || "друг";
-}
-
-function removeNikoPrefix(text) {
-  return text
-    .replace(/^(?:нико|ник|niko)\b\s*[:,]?\s*/iu, "")
-    .trim();
-}
-
-function isNikoMention(text) {
-  return /^(?:нико|ник|niko)\b/iu.test(text.trim());
-}
-
-async function saveMessage(ctx, role, content) {
-  const { error } = await supabase
-    .from("niko_messages")
-    .insert({
-      telegram_user_id: String(ctx.from.id),
-      telegram_chat_id: String(ctx.chat.id),
-      role,
-      content
-    });
+bot.command("start", async (ctx) => {
+  const userId = ctx.message.from.id;
+  const { data, error } = await supabase.from("users").select("*").eq("id", userId);
 
   if (error) {
-    console.error("Supabase save error:", error);
-    throw error;
-  }
-}
-
-async function getHistory(ctx) {
-  const { data, error } = await supabase
-    .from("niko_messages")
-    .select("role, content")
-    .eq("telegram_user_id", String(ctx.from.id))
-    .eq("telegram_chat_id", String(ctx.chat.id))
-    .order("created_at", { ascending: false })
-    .limit(16);
-
-  if (error) {
-    console.error("History error:", error);
-    throw error;
+    console.error("Supabase select error:", error);
+    return ctx.reply("An error occurred while fetching user data.");
   }
 
-  return (data || [])
-    .reverse()
-    .map(message => ({
-      role: message.role,
-      content: message.content
-    }));
-}
-
-async function askAI(ctx, userText, history) {
-  const messages = [
-    { role: "system", content: SYSTEM_PROMPT },
-    ...(isAdmin(ctx) ? [{ role: "system", content: GIGA50_PROFILE }] : []),
-    ...history,
-    { role: "user", content: userText }
-  ];
-
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    60000
-  );
-
-  try {
-    const response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/run/${MODEL}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          messages,
-          max_tokens: 2048,
-          temperature: 0.7
-        }),
-        signal: controller.signal
-      }
+  if (data.length === 0) {
+    const { error: insertError } = await supabase.from("users").insert([{ id: userId }]);
+    if (insertError) {
+      console.error("Supabase insert error:", insertError);
+      return ctx.reply("An error occurred while creating user data.");
+    }
+    ctx.reply(
+      "Welcome to NikoAi! I am your AI assistant. How can I help you today? You can ask me anything, and I'll do my best to assist you. I can also store and retrieve information for you."
     );
-
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      console.error("Cloudflare error:", result);
-      throw new Error("Cloudflare AI request failed");
-    }
-
-    const answer =
-      result.result?.response ||
-      result.result?.output ||
-      result.result?.text;
-
-    if (!answer || typeof answer !== "string") {
-      throw new Error("Empty AI response");
-    }
-
-    return answer.trim();
-  } finally {
-    clearTimeout(timeout);
+  } else {
+    ctx.reply("Welcome back! How can I assist you today?");
   }
+});
+
+async function askAI(messageText) {
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/run/${MODEL}`,
+    {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${CLOUDFLARE_API_TOKEN}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        prompt: `${SYSTEM_PROMPT}\nUser: ${messageText}\nNiko:`,
+        stream: false,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`Cloudflare AI API error: ${response.statusText}`);
+  }
+
+  const result = await response.json();
+  const raw = result.result?.response || result.result?.output || result.result?.text;
+  const answer = typeof raw === "string" ? raw.trim() : "";
+
+  if (typeof raw !== "string" || answer === "") {
+    console.error("Cloudflare AI returned empty response. Model:", MODEL, "Keys:", Object.keys(result.result || {}));
+    throw new Error("Cloudflare AI returned an empty response");
+  }
+
+  return answer;
 }
 
 async function sendLongMessage(ctx, text) {
-  const limit = 4000;
+  if (typeof text !== "string" || text.trim() === "") return;
 
-  for (let i = 0; i + limit - 1; i += limit) {
-    await ctx.reply(text.slice(i, i + limit));
+  const maxLength = 4096;
+  let remaining = text;
+  while (remaining.length > 0) {
+    const chunk = remaining.slice(0, maxLength);
+    await ctx.reply(chunk);
+    remaining = remaining.slice(maxLength);
   }
 }
 
-// Команды
+bot.on("message", async (ctx) => {
+  const userId = ctx.message.from.id;
+  const messageText = ctx.message.text;
+  const user = ctx.message.from;
+  console.log(`Received message from ${user.username} (${userId}): ${messageText}`);
 
-bot.command("start", async ctx => {
-  await ctx.reply(
-    "Привет! Я Niko AI.\n\n"
-    + "Моя модель называется QWIN.\n\n"
-    + "Можешь написать:\n"
-    + "Нико привет\n"
-    + "Нико, сделай калькулятор на Python\n\n"
-    + "Команды:\n"
-    + "/help\n/models\n/reset"
-  );
-});
-
-bot.command("help", async ctx => {
-  await ctx.reply(
-    "Я Niko AI.\n\n"
-    + "Помогаю с программированием, Python, JavaScript и GitHub.\n\n"
-    + "Обращайся ко мне по имени: Нико."
-  );
-});
-
-bot.command("models", async ctx => {
-  await ctx.reply(
-    "Активная модель: QWIN\n"
-    + "Провайдер: Cloudflare Workers AI"
-  );
-});
-
-bot.command("reset", async ctx => {
-  const { error } = await supabase
-    .from("niko_messages")
-    .delete()
-    .eq("telegram_user_id", String(ctx.from.id))
-    .eq("telegram_chat_id", String(ctx.chat.id));
-
-  if (error) {
-    console.error("Reset error:", error);
-    return ctx.reply("Не удалось очистить историю.");
-  }
-
-  await ctx.reply("История очищена.");
-});
-
-// Администраторские команды
-
-bot.command("ping", async ctx => {
-  if (!isAdmin(ctx)) return;
-  await ctx.reply("Pong! Niko AI работает.");
-});
-
-bot.command("id", async ctx => {
-  if (!isAdmin(ctx)) return;
-
-  await ctx.reply(
-    `User ID: ${ctx.from.id}\nChat ID: ${ctx.chat.id}`
-  );
-});
-
-bot.command("health", async ctx => {
-  if (!isAdmin(ctx)) return;
-  await ctx.reply("Niko AI: ONLINE");
-});
-
-bot.command("status", async ctx => {
-  if (!isAdmin(ctx)) return;
-
-  let database = "ERROR";
-  let cloudflare = "ERROR";
-
-  try {
-    const { error } = await supabase
-      .from("niko_messages")
-      .select("id")
-      .limit(1);
-
-    if (!error) database = "OK";
-  } catch (error) {
-    console.error(error);
-  }
-
-  try {
-    const response = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/ai/models/search`,
-      {
-        headers: {
-          Authorization: `Bearer ${CLOUDFLARE_API_TOKEN}`
-        },
-        signal: AbortSignal.timeout(10000)
-      }
-    );
-
-    if (response.ok) cloudflare = "OK";
-  } catch (error) {
-    console.error(error);
-  }
-
-  await ctx.reply(
-    "NIKO AI STATUS\n\n" +
-    `Bot: ONLINE\n` +
-    `Supabase: ${database}\n` +
-    `Cloudflare: ${cloudflare}\n` +
-    `Model: QWIN\n` +
-    `Engine: ${MODEL}`
-  );
-});
-
-// Меню Telegram
-
-async function setupCommands() {
-  const userCommands = [
-    { command: "start", description: "Запустить Niko AI" },
-    { command: "help", description: "Помощь" },
-    { command: "models", description: "Активная модель" },
-    { command: "reset", description: "Очистить историю" }
-  ];
-
-  await bot.api.setMyCommands(userCommands);
-
-  if (ADMIN_ID && /^\d+$/.test(ADMIN_ID)) {
-    await bot.api.setMyCommands(
-      [
-        ...userCommands,
-        { command: "ping", description: "Проверка бота" },
-        { command: "health", description: "Состояние бота" },
-        { command: "id", description: "ID пользователя" },
-        { command: "status", description: "Проверка сервисов" }
-      ],
-      {
-        scope: {
-          type: "chat",
-          chat_id: Number(ADMIN_ID)
-        }
-      }
-    );
-  }
-}
-
-// Обработка сообщений
-
-bot.on("message:text", async ctx => {
-  const originalText = ctx.message.text.trim();
-
-  if (!originalText || originalText.startsWith("/")) {
-    return;
-  }
-
-  const isPrivate = ctx.chat.type === "private";
-  const mentioned = isNikoMention(originalText);
-  const isBotMention = /@Giga50NikoAI_bot/iu.test(originalText);
-  const isReplyToBot = ctx.message.reply_to_message?.from?.id === ctx.me.id;
-
-  // In group/supergroup chats, only respond when addressed
-  if (!isPrivate) {
-    if (!mentioned && !isBotMention && !isReplyToBot) {
-      return;
+  // Store message in Supabase
+  const { error: supabaseError } = await supabase.from("messages").insert([
+    {
+      user_id: userId,
+      username: user.username,
+      message: messageText,
     }
+  ]);
+
+  if (supabaseError) {
+    console.error("Supabase insert error:", supabaseError);
   }
 
-  const text = mentioned || isBotMention
-    ? removeNikoPrefix(originalText)
-    : originalText;
-
-  if ((mentioned || isBotMention) && !text) {
-    return ctx.reply("Я здесь. Что нужно?");
-  }
-
-  // Быстрое приветствие
-  if (
-    (mentioned || isBotMention) &&
-    /^(привет|здравствуй|здравствуйте|хай|приветик)\b/iu.test(text)
-  ) {
-    console.log(`Fast greeting from ${ctx.from.id} in ${ctx.chat.type}`);
-    return ctx.reply(
-      `Привет, ${getUserName(ctx)}! Как дела?`
-    );
-  }
-
+  // Interact with Cloudflare AI
   try {
-    console.log(`Addressed message from ${ctx.from.id} in ${ctx.chat.type}: ${text.slice(0, 80)}`);
-
-    await ctx.api.sendChatAction(
-      ctx.chat.id,
-      "typing"
-    );
-
-    const history = await getHistory(ctx);
-
-    await saveMessage(ctx, "user", text);
-
-    const answer = await askAI(ctx, text, history);
-
-    await saveMessage(ctx, "assistant", answer);
-
+    const answer = await askAI(messageText);
     await sendLongMessage(ctx, answer);
   } catch (error) {
-    console.error("Message handler error:", error);
-
-    await ctx.reply(
-      "Ошибка ИИ. Проверь настройки сервера и попробуй ещё раз."
-    );
+    console.error("Error interacting with Cloudflare AI:", error);
+    ctx.reply("An error occurred while processing your request.");
   }
 });
 
-// Ошибки Telegram
-
-bot.catch(error => {
-  console.error("Telegram bot error:", error);
+app.post(`/webhooks/${BOT_TOKEN}`, (req, res) => {
+  bot.handleUpdate(req.body);
+  res.sendStatus(200);
 });
 
-// HTTP
-
-app.get("/", (req, res) => {
-  res.json({
-    name: "Niko AI",
-    model: "QWIN",
-    status: "online"
-  });
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
 });
 
-app.get("/health", (req, res) => {
-  res.json({
-    status: "ok",
-    service: "Niko AI"
-  });
-});
-
-// Запуск
-
-async function start() {
-  await bot.api.deleteWebhook({ drop_pending_updates: false });
-
-  await setupCommands();
-
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Niko AI HTTP server started on port ${PORT}`);
-  });
-
-  await bot.start({
-    onStart: info => console.log(`Niko AI polling started as @${info.username}`)
-  });
-}
-
-start().catch(error => {
-  console.error("Startup error:", error);
-  process.exit(1);
-});
-
-process.on("unhandledRejection", error => {
-  console.error("Unhandled rejection:", error);
-});
-
-process.on("uncaughtException", error => {
-  console.error("Uncaught exception:", error);
-  process.exit(1);
-});
+export default app;
