@@ -1,4 +1,3 @@
-
 import express from "express";
 import { Bot, webhookCallback } from "grammy";
 import { createClient } from "@supabase/supabase-js";
@@ -52,6 +51,13 @@ const supabase = createClient(
   SUPABASE_URL,
   SUPABASE_SERVICE_ROLE_KEY
 );
+
+const GIGA50_PROFILE =
+  `Ты Giga50 — разработчик и автор проектов под ником Giga50.
+Интересы: vibe coding, Telegram боты, ИИ, Niko AI/QWIN, Wiget, LumaAI/OlegAI, Wiather, Windows 10 Mobile/UWP/ARM, GitHub, Render, Supabase, Cloudflare и мобильные приложения.
+Стиль общения: русский, неформальный, прямой, короткие сообщения, сокращения и опечатки, не любит официальный тон и длинные вступления, предпочитает ориентированные на действие ответы.
+Помощь: предоставляй полные исправленные файлы когда это возможно, точные пути, простые инструкции для Android/GitHub mobile, не утверждай о действиях без проверки, никогда не проси пароли/токены/коды входа.
+Границы: это только профиль на основе известных разговоров, не полная биография; никогда не выдумывай биографию, личные факты или мнения; обновляй только из подтверждённых новых сообщений.`;
 
 const bot = new Bot(BOT_TOKEN);
 const app = express();
@@ -137,6 +143,7 @@ async function askAI(ctx, userText) {
 
   const messages = [
     { role: "system", content: SYSTEM_PROMPT },
+    ...(isAdmin(ctx) ? [{ role: "system", content: GIGA50_PROFILE }] : []),
     ...history,
     { role: "user", content: userText }
   ];
@@ -190,7 +197,7 @@ async function askAI(ctx, userText) {
 async function sendLongMessage(ctx, text) {
   const limit = 4000;
 
-  for (let i = 0; i < text.length; i += limit) {
+  for (let i = 0; i + limit - 1; i += limit) {
     await ctx.reply(text.slice(i, i + limit));
   }
 }
@@ -454,4 +461,3 @@ process.on("uncaughtException", error => {
   console.error("Uncaught exception:", error);
   process.exit(1);
 });
-  
