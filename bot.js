@@ -1,7 +1,6 @@
 import express from "express";
-import { Bot, webhookCallback } from "grammy";
+import { Bot } from "grammy";
 import { createClient } from "@supabase/supabase-js";
-import crypto from "node:crypto";
 
 const required = [
   "BOT_TOKEN",
@@ -9,8 +8,7 @@ const required = [
   "SUPABASE_SERVICE_ROLE_KEY",
   "CLOUDFLARE_ACCOUNT_ID",
   "CLOUDFLARE_API_TOKEN",
-  "PUBLIC_URL",
-  "TELEGRAM_WEBHOOK_SECRET"
+  "PUBLIC_URL"
 ];
 
 for (const key of required) {
@@ -25,8 +23,7 @@ const {
   SUPABASE_SERVICE_ROLE_KEY,
   CLOUDFLARE_ACCOUNT_ID,
   CLOUDFLARE_API_TOKEN,
-  PUBLIC_URL,
-  TELEGRAM_WEBHOOK_SECRET
+  PUBLIC_URL
 } = process.env;
 
 const PORT = Number(process.env.PORT || 10000);
@@ -64,15 +61,6 @@ const app = express();
 
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
-
-function safeEqual(a, b) {
-  const first = Buffer.from(String(a));
-  const second = Buffer.from(String(b));
-
-  if (first.length !== second.length) return false;
-
-  return crypto.timingSafeEqual(first, second);
-}
 
 function isAdmin(ctx) {
   return Boolean(
@@ -138,9 +126,7 @@ async function getHistory(ctx) {
     }));
 }
 
-async function askAI(ctx, userText) {
-  const history = await getHistory(ctx);
-
+async function askAI(ctx, userText, history) {
   const messages = [
     { role: "system", content: SYSTEM_PROMPT },
     ...(isAdmin(ctx) ? [{ role: "system", content: GIGA50_PROFILE }] : []),
@@ -206,28 +192,28 @@ async function sendLongMessage(ctx, text) {
 
 bot.command("start", async ctx => {
   await ctx.reply(
-    "Привет! Я Niko AI.\n\n" +
-    "Моя модель называется QWIN.\n\n" +
-    "Можешь написать:\n" +
-    "Нико привет\n" +
-    "Нико, сделай калькулятор на Python\n\n" +
-    "Команды:\n" +
-    "/help\n/models\n/reset"
+    "Привет! Я Niko AI.\n\n"
+    + "Моя модель называется QWIN.\n\n"
+    + "Можешь написать:\n"
+    + "Нико привет\n"
+    + "Нико, сделай калькулятор на Python\n\n"
+    + "Команды:\n"
+    + "/help\n/models\n/reset"
   );
 });
 
 bot.command("help", async ctx => {
   await ctx.reply(
-    "Я Niko AI.\n\n" +
-    "Помогаю с программированием, Python, JavaScript и GitHub.\n\n" +
-    "Обращайся ко мне по имени: Нико."
+    "Я Niko AI.\n\n"
+    + "Помогаю с программированием, Python, JavaScript и GitHub.\n\n"
+    + "Обращайся ко мне по имени: Нико."
   );
 });
 
 bot.command("models", async ctx => {
   await ctx.reply(
-    "Активная модель: QWIN\n" +
-    "Провайдер: Cloudflare Workers AI"
+    "Активная модель: QWIN\n"
+    + "Провайдер: Cloudflare Workers AI"
   );
 });
 
@@ -349,34 +335,50 @@ bot.on("message:text", async ctx => {
     return;
   }
 
+  const isPrivate = ctx.chat.type === "private";
   const mentioned = isNikoMention(originalText);
-  const text = mentioned
+  const isBotMention = /@Giga50NikoAI_bot/iu.test(originalText);
+  const isReplyToBot = ctx.message.reply_to_message?.from?.id === ctx.me.id;
+
+  // In group/supergroup chats, only respond when addressed
+  if (!isPrivate) {
+    if (!mentioned && !isBotMention && !isReplyToBot) {
+      return;
+    }
+  }
+
+  const text = mentioned || isBotMention
     ? removeNikoPrefix(originalText)
     : originalText;
 
-  if (mentioned && !text) {
+  if ((mentioned || isBotMention) && !text) {
     return ctx.reply("Я здесь. Что нужно?");
   }
 
   // Быстрое приветствие
   if (
-    mentioned &&
+    (mentioned || isBotMention) &&
     /^(привет|здравствуй|здравствуйте|хай|приветик)\b/iu.test(text)
   ) {
+    console.log(`Fast greeting from ${ctx.from.id} in ${ctx.chat.type}`);
     return ctx.reply(
       `Привет, ${getUserName(ctx)}! Как дела?`
     );
   }
 
   try {
+    console.log(`Addressed message from ${ctx.from.id} in ${ctx.chat.type}: ${text.slice(0, 80)}`);
+
     await ctx.api.sendChatAction(
       ctx.chat.id,
       "typing"
     );
 
+    const history = await getHistory(ctx);
+
     await saveMessage(ctx, "user", text);
 
-    const answer = await askAI(ctx, text);
+    const answer = await askAI(ctx, text, history);
 
     await saveMessage(ctx, "assistant", answer);
 
@@ -413,38 +415,19 @@ app.get("/health", (req, res) => {
   });
 });
 
-app.post(
-  "/telegram/webhook",
-  (req, res, next) => {
-    const secret =
-      req.headers["x-telegram-bot-api-secret-token"];
-
-    if (!safeEqual(secret || "", TELEGRAM_WEBHOOK_SECRET)) {
-      return res.status(401).send("Unauthorized");
-    }
-
-    next();
-  },
-  webhookCallback(bot, "express")
-);
-
 // Запуск
 
 async function start() {
+  await bot.api.deleteWebhook({ drop_pending_updates: false });
+
   await setupCommands();
 
-  const webhookUrl =
-    `${PUBLIC_URL.replace(/\/+$/, "")}/telegram/webhook`;
-
-  await bot.api.setWebhook(webhookUrl, {
-    secret_token: TELEGRAM_WEBHOOK_SECRET,
-    allowed_updates: ["message"]
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Niko AI HTTP server started on port ${PORT}`);
   });
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Niko AI started on port ${PORT}`);
-    console.log("Model: QWIN");
-    console.log("Webhook:", webhookUrl);
+  await bot.start({
+    onStart: info => console.log(`Niko AI polling started as @${info.username}`)
   });
 }
 
